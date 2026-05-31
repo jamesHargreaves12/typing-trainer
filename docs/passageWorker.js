@@ -221,7 +221,7 @@ async function setup_pyodide() {
   const micropip = pyodide.pyimport("micropip");
   const [x, lgbm_response, error_model_response] = await Promise.all([
     micropip.install(['lightgbm', 'numpy']),
-    fetch('https://jameshargreaves12.github.io/reference_data/lgbm_v3/lgbm_model.txt'),
+    fetch('https://jameshargreaves12.github.io/reference_data/lgbm_v4/lgbm_model.txt'),
     fetch('https://jameshargreaves12.github.io/reference_data/error_model_weights.npz')
   ]);
   // await micropip.install('numpy');
@@ -302,19 +302,19 @@ function samplePassages(alreadySeenPassages, passagesWithHp, count = 2) {
 
 const arrFreqAndFileName = [[quadgramFrequency, 'quadgrams_2'], [defaultQuadgramErrorModel, 'quadgram_error_model']];
 const get_or_zero = (obj, key) => obj[key] || 0;
-const get_features = (passage, user_intro_acc, user_intro_wpm) => {
+const get_features = (passage, user_intro_acc, user_intro_wpm, repCount) => {
   const features = {
     "user_intro_acc": user_intro_acc,
     "user_intro_wpm": user_intro_wpm,
     "time_hour": new Date().getUTCHours(),
     "day_of_week": new Date().getUTCDay(),
+    "rep_count": Math.min(repCount, 37), // 90% of data has less than 37 reps
   };
 
   // features["passage_many_to_end_count"] = passage_feats[passage]
   // const passage_user_info = passage_user_info_features[passage]
   // features["passage_median_relative_wpm"] = passage_user_info ? passage_user_info[0] : undefined;
   // features["passage_median_relative_acc"] = passage_user_info ? passage_user_info[1] : undefined;
-
   const wordScores = passage.split(" ").filter(word => word_feats[word]).map(word => word_feats[word]);
   if (wordScores.length > 0) {
     features["word_zero_to_end_count_max"] = Math.max(...wordScores.map(word_score => word_score[0]));
@@ -369,9 +369,9 @@ const get_features = (passage, user_intro_acc, user_intro_wpm) => {
   return features;
 }
 
-const call_lgbm = async (passages, user_intro_acc, user_intro_wpm) => {
+const call_lgbm = async (passages, user_intro_acc, user_intro_wpm, repCount) => {
   const data = passages.map(passage => (
-    get_features(passage, user_intro_acc, user_intro_wpm)
+    get_features(passage, user_intro_acc, user_intro_wpm, repCount)
   ));
   // console.log(data);
   // Save the model text to the Pyodide file system
@@ -708,7 +708,7 @@ const compute_error_highlight_indecies = async (passage, highlight_error_pct, un
 }
 
 const load_lgbm_feat_files = async () => {
-  const c = fetch(`https://jameshargreaves12.github.io/reference_data/lgbm_v3/word_feats.json`)
+  const c = fetch(`https://jameshargreaves12.github.io/reference_data/lgbm_v4/word_feats.json`)
     .then(response => {
       if (!response.ok) {
         throw new Error('Network response was not ok');
@@ -1136,8 +1136,8 @@ const randomlySelectExtraPassages = (max_new_passages, newUpcomingPassages, rece
   return newUpcomingPassages;
 }
 
-const orderPassages = async (passages, selectionStratedy, user_intro_acc, user_intro_wpm, errorCount, highlight_error_pct, seenLog, errorLog) => {
-  const lgbm_scores = await call_lgbm(passages, user_intro_acc, user_intro_wpm);
+const orderPassages = async (passages, selectionStratedy, user_intro_acc, user_intro_wpm, errorCount, highlight_error_pct, seenLog, errorLog, repCount) => {
+  const lgbm_scores = await call_lgbm(passages, user_intro_acc, user_intro_wpm, repCount);
   const { errorScores, passageToHighlightIndecies } = getErrorScores(passages, seenLog, errorLog, defaultQuadgramErrorModel, errorCount, highlight_error_pct);
 
   const desire_for_passages = passages.map((passage, index) => getDesireForPassage(passage, quadgramFrequency, errorScores[index], lgbm_scores[index]));
@@ -1161,7 +1161,8 @@ const handleGetNextPassagesErrorGroup = async (
   user_intro_acc,
   user_intro_wpm,
   highlight_error_pct,
-  selectionStratedy
+  selectionStratedy,
+  repCount
 ) => {
   let correctSourceUpcomingPassages = [];
   if (upcomingPassages) {
@@ -1183,7 +1184,7 @@ const handleGetNextPassagesErrorGroup = async (
     newUpcomingPassages = newUpcomingPassages.map(makePassageEasy);
   }
 
-  const result = await orderPassages(newUpcomingPassages, selectionStratedy, user_intro_acc, user_intro_wpm, errorCount, highlight_error_pct, seenLog, errorLog);
+  const result = await orderPassages(newUpcomingPassages, selectionStratedy, user_intro_acc, user_intro_wpm, errorCount, highlight_error_pct, seenLog, errorLog, repCount);
 
   let result_with_error_highlight_indecies = result.slice(0, 10);
   shortenPassageBasedOnStrategy(result_with_error_highlight_indecies, selectionStratedy);
@@ -1219,7 +1220,8 @@ const handleGetNextPassagesLetterFocused = async (
   user_intro_acc,
   user_intro_wpm,
   highlight_error_pct,
-  selectionStratedy
+  selectionStratedy,
+  repCount
 ) => {
   let correctSourceUpcomingPassages = [];
   if (upcomingPassages) {
@@ -1252,7 +1254,7 @@ const handleGetNextPassagesLetterFocused = async (
   newUpcomingPassages = randomlySelectExtraPassages(500, newUpcomingPassages, recentPassages);
   newUpcomingPassages = topNBySelectionStrategy(newUpcomingPassages, selectionStratedy, 10);
 
-  const result = await orderPassages(newUpcomingPassages, selectionStratedy, user_intro_acc, user_intro_wpm, errorCount, highlight_error_pct, seenLog, errorLog);
+  const result = await orderPassages(newUpcomingPassages, selectionStratedy, user_intro_acc, user_intro_wpm, errorCount, highlight_error_pct, seenLog, errorLog, repCount);
 
   let result_with_error_highlight_indecies = result.slice(0, 10);
   shortenPassageBasedOnStrategy(result_with_error_highlight_indecies, selectionStratedy);
@@ -1272,7 +1274,8 @@ const handleGetNextPassagesDefault = async (
   user_intro_wpm,
   highlight_error_pct,
   finishedDefaultPassages,
-  selectionStratedy
+  selectionStratedy,
+  repCount
 ) => {
   let correctSourceUpcomingPassages = [];
   if (upcomingPassages) {
@@ -1294,7 +1297,7 @@ const handleGetNextPassagesDefault = async (
   else {
     newUpcomingPassages = randomlySelectExtraPassages(100, newUpcomingPassages, recentPassages);
   }
-  const result = await orderPassages(newUpcomingPassages, selectionStratedy, user_intro_acc, user_intro_wpm, errorCount, highlight_error_pct, seenLog, errorLog);
+  const result = await orderPassages(newUpcomingPassages, selectionStratedy, user_intro_acc, user_intro_wpm, errorCount, highlight_error_pct, seenLog, errorLog, repCount);
 
 
   let result_with_error_highlight_indecies = result.slice(0, 10);
@@ -1342,30 +1345,30 @@ self.onmessage = async function (e) {
     }
     if (e.data.type === 'get-next-passages') {
       if (e.data.selectionMode == "letter-speed") {
-        const res = await handleGetNextPassagesLetterFocused(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy);
+        const res = await handleGetNextPassagesLetterFocused(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy, e.data.repCount);
         self.postMessage({ res, type: 'get-next-passages', selectionMode: "letter-speed" });
         return;
       }
       if (e.data.selectionMode == "letter-error") {
-        const res = await handleGetNextPassagesLetterFocused(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy);
+        const res = await handleGetNextPassagesLetterFocused(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy, e.data.repCount);
         self.postMessage({ res, type: 'get-next-passages', selectionMode: "letter-error" });
         return;
       }
 
       if (e.data.selectionMode == "many-rep-letter-error") {
-        const res = await handleGetNextPassagesLetterFocused(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy);
+        const res = await handleGetNextPassagesLetterFocused(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy, e.data.repCount);
         self.postMessage({ res, type: 'get-next-passages', selectionMode: "many-rep-letter-error" });
         return;
       }
 
       if (e.data.selectionMode == "error-group") {
-        const res = await handleGetNextPassagesErrorGroup(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy);
+        const res = await handleGetNextPassagesErrorGroup(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy, e.data.repCount);
         self.postMessage({ res, type: 'get-next-passages', selectionMode: "error-group" });
         return;
       }
 
       if (["default", "default-with-speed-cursor-fast", "default-with-speed-cursor-slow"].includes(e.data.selectionMode)) {
-        const res = await handleGetNextPassagesDefault(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.finishedDefaultPassages, e.data.selectionStratedy);
+        const res = await handleGetNextPassagesDefault(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.finishedDefaultPassages, e.data.selectionStratedy, e.data.repCount);
         self.postMessage({ res, type: 'get-next-passages', selectionMode: e.data.selectionMode });
         return;
       }
@@ -1377,7 +1380,7 @@ self.onmessage = async function (e) {
       }
 
       if (e.data.selectionMode == "many-rep-letter-speed") {
-        const res = await handleGetNextPassagesLetterFocused(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy);
+        const res = await handleGetNextPassagesLetterFocused(e.data.upcomingPassages, e.data.recentPassages, e.data.errorLog, e.data.seenLog, e.data.errorCount, e.data.user_intro_acc, e.data.user_intro_wpm, e.data.highlight_error_pct, e.data.selectionStratedy, e.data.repCount);
         self.postMessage({ res, type: 'get-next-passages', selectionMode: "many-rep-letter-speed" });
         return;
       }

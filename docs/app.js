@@ -358,7 +358,8 @@ class ErrorGroupSelectionStrategy {
       user_intro_wpm,
       highlight_error_pct: 0.1,
       userId: userId,
-      selectionStratedy: `${ErrorGroupSelectionStrategy.prefix}->${this.strategy}`
+      selectionStratedy: `${ErrorGroupSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 
@@ -386,7 +387,8 @@ class LetterErrorSelectionStrategy {
       user_intro_wpm,
       highlight_error_pct: 0.1,
       userId: userId,
-      selectionStratedy: `${LetterErrorSelectionStrategy.prefix}->${this.strategy}`
+      selectionStratedy: `${LetterErrorSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -413,7 +415,8 @@ class ManyRepLetterErrorSelectionStrategy {
       user_intro_wpm,
       highlight_error_pct: 0.1,
       userId: userId,
-      selectionStratedy: `${ManyRepLetterErrorSelectionStrategy.prefix}->${this.strategy}`
+      selectionStratedy: `${ManyRepLetterErrorSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -441,7 +444,8 @@ class ManyRepLetterSpeedSelectionStrategy {
       user_intro_wpm,
       highlight_error_pct: 0.1,
       userId: userId,
-      selectionStratedy: `${ManyRepLetterSpeedSelectionStrategy.prefix}->${this.strategy}`
+      selectionStratedy: `${ManyRepLetterSpeedSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -469,7 +473,8 @@ class SpeedSelectionStrategy {
       user_intro_wpm,
       highlight_error_pct: 0.1,
       userId: userId,
-      selectionStratedy: `${SpeedSelectionStrategy.prefix}->${this.strategy}`
+      selectionStratedy: `${SpeedSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -497,6 +502,7 @@ class WordsErrorSelectionStrategy {
       highlight_error_pct: 0.1,
       userId: userId,
       selectionStratedy: `${WordsErrorSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -524,6 +530,7 @@ class WordsSpeedSelectionStrategy {
       highlight_error_pct: 0.1,
       userId: userId,
       selectionStratedy: `${WordsErrorSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -551,6 +558,7 @@ class ManyRepWordsErrorSelectionStrategy {
       highlight_error_pct: 0.1,
       userId: userId,
       selectionStratedy: `${ManyRepWordsErrorSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -577,6 +585,7 @@ class ManyRepWordsSpeedSelectionStrategy {
       highlight_error_pct: 0.1,
       userId: userId,
       selectionStratedy: `${ManyRepWordsSpeedSelectionStrategy.prefix}->${this.strategy}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -605,6 +614,7 @@ class DefaultWithSpeedCursorFastSelectionStrategy {
       userId: userId,
       finishedDefaultPassages: finishedDefaultPassages,
       selectionStratedy: `${DefaultWithSpeedCursorFastSelectionStrategy.prefix}->${this.wpm_adjustment}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -633,6 +643,7 @@ class DefaultWithSpeedCursorSlowSelectionStrategy {
       userId: userId,
       finishedDefaultPassages: finishedDefaultPassages,
       selectionStratedy: `${DefaultWithSpeedCursorSlowSelectionStrategy.prefix}->${this.wpm_adjustment}`,
+      repCount: runHistory.length
     });
   }
 }
@@ -661,6 +672,7 @@ class DefaultSelectionStrategy {
       userId: userId,
       selectionStratedy: null,
       finishedDefaultPassages: finishedDefaultPassages,
+      repCount: runHistory.length
     });
   }
 }
@@ -1441,6 +1453,8 @@ window.onload = function () {
     'trigram': {},
     'quadgram': {}
   };
+  previousTypingData = JSON.parse(localStorage.getItem('previousTypingData')) || [];
+
   if (localStorage.getItem('upcomingPassages') != null) {
     finishedDefaultPassages = true;
   }
@@ -1983,7 +1997,15 @@ function handleInput(e) {
   // When the user completes the passage
   if (inputText === targetText || (inputText.length >= targetText.length)) {
     persistTypingState();
+    previousTypingData.push({
+      passage: targetText,
+      errors: currentPassageErrors,
+      letterTimesSec: currentPassageLetterTimesSec,
+      errorChars: currentPassageErrorActualChar,
+    });
     saveErrorData();
+
+
     settingTargetTextRef.value = true;
     setTimeout(() => {
       settingTargetTextRef.value = false;
@@ -2068,6 +2090,7 @@ function saveErrorData() {
   localStorage.setItem('speedLog', JSON.stringify(speedLog));
   localStorage.setItem('seenLog', JSON.stringify(seenLog));
   localStorage.setItem('interestingErrorLog', JSON.stringify(interestingErrorLog));
+  localStorage.setItem('previousTypingData', JSON.stringify(previousTypingData));
 }
 
 function getEstimatedWpm(wpm, charSpeedLog) {
