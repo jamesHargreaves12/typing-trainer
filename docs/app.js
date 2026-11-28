@@ -262,7 +262,7 @@ function fnv1a32(str) {
 // ---------------------------------------------------------------------------
 // A/B experiments.
 // Registry of LIVE experiments. Assignment is a deterministic hash of
-// (userId, experiment name), so it is stable across visits and independent
+// (experiment name, userId), so it is stable across visits and independent
 // between experiments. Every uploaded record carries the user's assignments in
 // the `exp` field (e.g. "rep-goal:treatment,rep-feedback:control") so the
 // analysis only counts users who actually ran this code.
@@ -291,11 +291,23 @@ const AB_FORCED = (() => {
   return forced;
 })();
 
+// FNV-1a followed by the murmur3 finaliser. Plain FNV-1a barely mixes its last few
+// characters, which made experiments with similar names get nearly identical splits.
+function abHash(str) {
+  let h = fnv1a32(str);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
 function abVariant(name) {
   const experiment = EXPERIMENTS[name];
   if (!experiment) return "control";
   if (AB_FORCED[name]) return AB_FORCED[name];
-  const v = fnv1a32(`${userId}::exp::${name}`) / 0x100000000;
+  const v = abHash(`${name}::${userId}`) / 0x100000000;
   let cumulative = 0;
   for (let i = 0; i < experiment.variants.length; i++) {
     cumulative += experiment.weights[i];
