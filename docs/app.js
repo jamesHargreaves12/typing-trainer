@@ -259,6 +259,69 @@ function fnv1a32(str) {
   return h >>> 0;
 }
 
+// ---------------------------------------------------------------------------
+// A/B experiments.
+// Registry of LIVE experiments. Assignment is a deterministic hash of
+// (userId, experiment name), so it is stable across visits and independent
+// between experiments. Every uploaded record carries the user's assignments in
+// the `exp` field (e.g. "rep-goal:treatment,rep-feedback:control") so the
+// analysis only counts users who actually ran this code.
+// Force a variant for manual QA with ?exp=rep-goal:treatment (tagged qa:1 and
+// excluded from analysis).
+// ---------------------------------------------------------------------------
+const EXPERIMENTS = {
+  // name: { variants: [...], weights: [...] }  (weights sum to 1)
+  "rep-goal": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
+  "rep-feedback": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
+};
+
+const AB_FORCED = (() => {
+  const forced = {};
+  try {
+    const raw = new URLSearchParams(window.location.search).get('exp');
+    if (raw) {
+      raw.split(',').forEach(pair => {
+        const [name, variant] = pair.split(':');
+        if (EXPERIMENTS[name] && EXPERIMENTS[name].variants.includes(variant)) {
+          forced[name] = variant;
+        }
+      });
+    }
+  } catch (e) { /* ignore */ }
+  return forced;
+})();
+
+function abVariant(name) {
+  const experiment = EXPERIMENTS[name];
+  if (!experiment) return "control";
+  if (AB_FORCED[name]) return AB_FORCED[name];
+  const v = fnv1a32(`${userId}::exp::${name}`) / 0x100000000;
+  let cumulative = 0;
+  for (let i = 0; i < experiment.variants.length; i++) {
+    cumulative += experiment.weights[i];
+    if (v < cumulative) return experiment.variants[i];
+  }
+  return experiment.variants[0];
+}
+
+function abTag() {
+  if (!userId) return "";
+  const parts = Object.keys(EXPERIMENTS).map(name => `${name}:${abVariant(name)}`);
+  if (Object.keys(AB_FORCED).length > 0) parts.push("qa:1");
+  return parts.join(",");
+}
+
+// Coarse device class, to learn how much traffic is touch-only.
+function abDevice() {
+  try {
+    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const fine = window.matchMedia && window.matchMedia('(any-pointer: fine)').matches;
+    return (coarse && !fine) ? "touch" : "desktop";
+  } catch (e) {
+    return "unknown";
+  }
+}
+
 function isFeatureOn(userID, featureName) {
   const rate = FEATURES_RATE[featureName];
   if (typeof rate !== 'number') return false;
@@ -805,6 +868,7 @@ let user_intro_wpm = Math.floor(Math.random() * (70 - 29 + 1)) + 29;
 const REPETION_STRATEGY_HISTORY_LENGTH = 5;
 const REPETION_STRATEGY_HISTORY_LENGTH_STR = "five";
 let session_rep_count = 0;
+let lastRepCompleted = false;
 let predictiveErrorHighlight = localStorage.getItem('predictiveErrorHighlight') !== 'false';
 let showStatsEvery5thRepetition = localStorage.getItem('showStatsEvery5thRepetition') !== 'false';
 let onlyShowCursorAfterDelay = localStorage.getItem('onlyShowCursorAfterDelay') === 'true';
@@ -939,7 +1003,9 @@ function recordUserLeaveText() {
     letterTimesSec: currentPassageLetterTimesSec,
     source: currentPassageSource,
     timeTakenMs: (new Date() - startTime),
-    selectionStratedy: currentPassageSelectionStrategy
+    selectionStratedy: currentPassageSelectionStrategy,
+    exp: abTag(),
+    dev: abDevice()
   }
   if (window.location.hostname !== 'localhost' && window.location.hostname !== '') {
     navigator.sendBeacon('https://7awaj14h9h.execute-api.eu-west-2.amazonaws.com/default/record-user-leave-text', JSON.stringify(data));
@@ -952,7 +1018,7 @@ window.addEventListener('beforeunload', recordUserLeaveText);
 function trackRepetitionCompletion() {
   let completedTasks = localStorage.getItem('repetition_count') || 0;
   completedTasks++;
-  localStorage.setItem('repetition_count', completedTasks);
+  safeSetItem('repetition_count', completedTasks);
   gtag('set', { 'repetition_count': completedTasks });
   gtag('event', 'repetition_completed', {
     'event_category': 'repetition',
@@ -978,7 +1044,9 @@ async function persistTypingState() {
     letterTimesSec: currentPassageLetterTimesSec,
     errorChars: currentPassageErrorActualChar,
     timeTakenMs: timeTakenMs,
-    selectionStratedy: currentPassageSelectionStrategy
+    selectionStratedy: currentPassageSelectionStrategy,
+    exp: abTag(),
+    dev: abDevice()
   }
   if (window.location.hostname !== 'localhost' && window.location.hostname !== '') {
     const to_save = JSON.stringify(data);
@@ -1382,7 +1450,7 @@ passageWorker.onmessage = function (e) {
       }
       // refilter here because of race conditions
       upcomingPassages = upcomingPassages.filter(passage => !recentPassages.includes(passage.passage));
-      localStorage.setItem('upcomingPassages', JSON.stringify(upcomingPassages));
+      safeSetItem('upcomingPassages', JSON.stringify(upcomingPassages));
     }
 
   } catch (error) {
@@ -2012,6 +2080,7 @@ function handleInput(e) {
       session_rep_count++;
       updateLiveMetrics();
       skippedStatsRep = false;
+      lastRepCompleted = true;
       resetSession();
     }, 500); // brief pause before resetting
     trackRepetitionCompletion();
@@ -2079,18 +2148,94 @@ function updateLiveMetrics() {
   liveMetricsWpm.style.display = 'block';
   liveMetricsAccuracy.textContent = `Accuracy: ${accuracy}%`;
   liveMetricsAccuracy.style.display = 'block';
-  if (session_rep_count > 0) {
+  if (abVariant("rep-goal") === "treatment") {
+    // Experiment rep-goal: show the rep count against a goal that ratchets up once reached.
+    const goal = repGoalFor(session_rep_count);
+    liveMetricsReps.textContent = `Reps: ${session_rep_count}/${goal}`;
+    liveMetricsReps.title = `Session goal: ${goal} reps`;
+    liveMetricsReps.style.display = 'block';
+  }
+  else if (session_rep_count > 0) {
     liveMetricsReps.textContent = `Reps: ${session_rep_count}`;
     liveMetricsReps.style.display = 'block';
   }
 }
 
+const REP_GOALS = [10, 20, 30, 50, 75, 100];
+function repGoalFor(reps) {
+  for (const goal of REP_GOALS) {
+    if (reps < goal) return goal;
+  }
+  return (Math.floor(reps / 50) + 1) * 50;
+}
+
+function repGoalJustReached() {
+  if (abVariant("rep-goal") !== "treatment") return false;
+  return REP_GOALS.includes(session_rep_count) || (session_rep_count > 100 && session_rep_count % 50 == 0);
+}
+
+// Small transient message above the metrics row. Absolutely positioned so it never shifts the layout.
+let repToastTimeoutId = null;
+function showRepToast(text) {
+  const metricsRow = document.getElementById('metrics');
+  if (!metricsRow) return;
+  let toast = document.getElementById('rep_toast');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'rep_toast';
+    toast.style.cssText = 'position:absolute; left:0; bottom:100%; margin-bottom:0.6rem; font-size:1rem; white-space:nowrap; color:var(--correct-color); opacity:0; transition:opacity 0.4s ease; pointer-events:none;';
+    metricsRow.style.position = 'relative';
+    metricsRow.appendChild(toast);
+  }
+  toast.textContent = text;
+  toast.style.opacity = '1';
+  clearTimeout(repToastTimeoutId);
+  repToastTimeoutId = setTimeout(() => { toast.style.opacity = '0'; }, 4000);
+}
+
+// Experiment rep-feedback: after a completed rep, say how it compared to the user's own history.
+function repFeedbackText(wpm, accuracy, previousRuns) {
+  if (previousRuns.length < 3) return null;
+  const recent = previousRuns.slice(0, 10);
+  const avgWpm = recent.reduce((sum, run) => sum + run.wpm, 0) / recent.length;
+  const avgAccuracy = recent.reduce((sum, run) => sum + run.accuracy, 0) / recent.length;
+  const bestWpm = previousRuns.reduce((max, run) => Math.max(max, run.wpm), 0);
+  if (wpm > bestWpm) {
+    return `New personal best: ${wpm} WPM`;
+  }
+  if (wpm - avgWpm >= 1) {
+    return `+${Math.round(wpm - avgWpm)} WPM vs your recent average`;
+  }
+  if (accuracy - avgAccuracy >= 1) {
+    return `Accuracy up: ${accuracy}% (recent average ${Math.round(avgAccuracy)}%)`;
+  }
+  return null;
+}
+
+// localStorage writes must never throw: a QuotaExceededError used to abort the
+// completion handler and leave heavy users stuck on a finished passage.
+function safeSetItem(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+const MAX_PREVIOUS_TYPING_DATA = 50;
 function saveErrorData() {
-  localStorage.setItem('errorLog', JSON.stringify(errorLog));
-  localStorage.setItem('speedLog', JSON.stringify(speedLog));
-  localStorage.setItem('seenLog', JSON.stringify(seenLog));
-  localStorage.setItem('interestingErrorLog', JSON.stringify(interestingErrorLog));
-  localStorage.setItem('previousTypingData', JSON.stringify(previousTypingData));
+  // previousTypingData used to grow without bound and was what filled the quota.
+  // Trim and write it first so the space is freed before the other writes.
+  previousTypingData = previousTypingData.slice(-MAX_PREVIOUS_TYPING_DATA);
+  if (!safeSetItem('previousTypingData', JSON.stringify(previousTypingData))) {
+    previousTypingData = [];
+    localStorage.removeItem('previousTypingData');
+  }
+  safeSetItem('errorLog', JSON.stringify(errorLog));
+  safeSetItem('speedLog', JSON.stringify(speedLog));
+  safeSetItem('seenLog', JSON.stringify(seenLog));
+  safeSetItem('interestingErrorLog', JSON.stringify(interestingErrorLog));
 }
 
 function getEstimatedWpm(wpm, charSpeedLog) {
@@ -2371,11 +2516,23 @@ function resetSession() {
     
       const estimatedWpm = getEstimatedWpm(ewm_wpm, speedLog['char']);
 
+      if (lastRepCompleted) {
+        if (repGoalJustReached()) {
+          showRepToast(`Goal reached: ${session_rep_count} reps! Next goal: ${repGoalFor(session_rep_count)}`);
+        }
+        else if (abVariant("rep-feedback") === "treatment" && currentPassageSource != "stats_rep") {
+          const feedback = repFeedbackText(wpm, accuracy, runHistory);
+          if (feedback) showRepToast(feedback);
+        }
+      }
+
       runHistory.unshift({ wpm, accuracy, startTime, duration: new Date() - startTime, ewm_wpm, estimatedWpm });
     }
-    localStorage.setItem('runHistory', JSON.stringify(runHistory));
+    safeSetItem('runHistory', JSON.stringify(runHistory));
     updateHistoryDisplay();
   }
+
+  lastRepCompleted = false;
 
   // Stop auto cursor if running
   stopAutoCursor();
@@ -2393,7 +2550,7 @@ function resetSession() {
   if (targetText) {
     recentPassages.unshift(targetText);
     recentPassages = recentPassages.slice(0, MAX_RECENT_PASSAGES);
-    localStorage.setItem('recentPassages', JSON.stringify(recentPassages));
+    safeSetItem('recentPassages', JSON.stringify(recentPassages));
   }
 
   const { passage, source, highlightIndecies, selectionStratedy: currentPassageSelectionStratedy } = getPassage();
