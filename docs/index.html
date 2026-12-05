@@ -417,6 +417,53 @@
     </div>
   </div>
   
+  <!-- Report errors that happen while app.js / hyperparams.js are still loading. app.js
+       registers its own error reporting near its end, so a crash before that point (or a
+       script that fails to load at all) would otherwise never be logged. app.js sets
+       window.__appErrorReportingReady when it takes over. -->
+  <script>
+    (function () {
+      var sent = 0;
+      function report(message, stack, filename, lineno, colno, type) {
+        try {
+          if (window.__appErrorReportingReady || sent >= 3) return;
+          sent++;
+          var uid = '';
+          try { uid = localStorage.getItem('userId') || ''; } catch (e) {}
+          var data = {
+            uid: uid,
+            timestamp: new Date().toISOString(),
+            error: { message: 'Load error: ' + message, stack: stack, filename: filename, lineno: lineno, colno: colno, type: type },
+            userAgent: navigator.userAgent,
+            url: window.location.href,
+            source: 'page_load'
+          };
+          if (window.location.hostname === 'localhost' || window.location.hostname === '') {
+            console.log('Load error would be sent to S3:', JSON.stringify(data));
+            return;
+          }
+          navigator.sendBeacon('https://214nbnmwmc.execute-api.eu-west-2.amazonaws.com/default/error-log', JSON.stringify(data));
+        } catch (e) {}
+      }
+      // Capture phase so that a <script> that fails to load is seen too.
+      window.addEventListener('error', function (event) {
+        var t = event.target;
+        if (t && t !== window && t.tagName === 'SCRIPT') {
+          var src = t.getAttribute('src') || '';
+          if (/^(hyperparams|app)\.js/.test(src)) report('script failed to load: ' + src, '', src, 0, 0, 'script_load_failed');
+          return;
+        }
+        if (t !== window) return;
+        var err = event.error;
+        report(String((err && err.message) || event.message), (err && err.stack) || '', event.filename, event.lineno, event.colno, 'load_time_exception');
+      }, true);
+      window.addEventListener('unhandledrejection', function (event) {
+        var r = event.reason;
+        report(String((r && r.message) || r), (r && r.stack) || '', '', 0, 0, 'load_time_rejection');
+      });
+    })();
+  </script>
+
   <!-- Defer JavaScript to not block rendering -->
   <script defer src="hyperparams.js"></script>
   <script defer src="app.js"></script>

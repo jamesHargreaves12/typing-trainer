@@ -2818,7 +2818,9 @@ console.error = function (...args) {
   }
 };
 
-// Global error handler for the main app
+// Global error handler for the main app. From here on this file reports errors itself; the
+// inline script in index.html covers everything before this point.
+window.__appErrorReportingReady = true;
 window.addEventListener('error', (event) => {
   console.error('Global error:', event.error);
   // The console.error override will handle logging to S3
