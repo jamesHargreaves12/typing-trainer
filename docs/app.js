@@ -87,7 +87,9 @@ function getPassageVariants(firstRep, count = 2) {
     }
   }
   const firstPassage = pickBandits(passageAndGroup, 1, "group");
-  const conditionalAlphaBeta = INITIAL_SENTENCE_VARIANTS_CONDITIONAL[firstPassage[0].passage];
+  // Most initial passages have no conditional entry; without the fallback this threw at page
+  // load (about 6% of loads) and left the page unable to accept typing.
+  const conditionalAlphaBeta = INITIAL_SENTENCE_VARIANTS_CONDITIONAL[firstPassage[0].passage] || [];
   const passagesInConditional = conditionalAlphaBeta.map(p => p.passage);
   const updatePassageAndGroup = passageAndGroup
     .filter(p => !passagesInConditional.includes(p.passage) && p.group != firstPassage[0].group)
@@ -868,8 +870,17 @@ let FALLBACK_PASSAGES = [
 ].map(passage => ({ passage, source: 'fallback' }))
 
 let finishedDefaultPassages = false;
+function safePassageVariants() {
+  // Runs at script load, before the error listeners exist: a throw here kills the whole page.
+  try {
+    return getPassageVariants(DEFAULT_PASSAGES[0].passage, 2);
+  } catch (e) {
+    console.error("getPassageVariants failed", e);
+    return [];
+  }
+}
 let upcomingDefaultPassages = ([
-  DEFAULT_PASSAGES[0].passage, ...getPassageVariants(DEFAULT_PASSAGES[0].passage, 2)
+  DEFAULT_PASSAGES[0].passage, ...safePassageVariants()
 ]).map(passage => ({ passage, source: 'default' }));
 let upcomingPassages = upcomingDefaultPassages;
 let currentPassageErrors = [];
