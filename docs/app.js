@@ -274,6 +274,8 @@ function fnv1a32(str) {
 const EXPERIMENTS = {
   // name: { variants: [...], weights: [...] }  (weights sum to 1)
   "return-streak": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
+  "continue-article": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
+  "stats-card": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
 };
 
 const AB_FORCED = (() => {
@@ -885,6 +887,16 @@ let currentPassageErrors = [];
 let currentPassageErrorActualChar = [];
 let currentPassageLetterTimesSec = [];
 let skippedStatsRep = false;
+// Experiment continue-article: prefetched next paragraph of the passage on screen.
+let articleContinuation = null; // { from, passage }
+let articleContinueAllowed = false; // true only while choosing the passage after a completed rep
+let articleContinueChain = 0;
+const ARTICLE_CONTINUE_MAX = 8;
+// Experiment stats-card: the stats text shown in a card above a normal passage.
+let statsCardText = null;
+let statsCardShownAtRep = -1;
+// Flat upload field marking passages shown by these experiments ("cont", "statscard").
+let currentPassageFlag = "";
 let user_intro_acc = Math.random() * (0.1 - 0.05) + 0.05;
 let user_intro_wpm = Math.floor(Math.random() * (70 - 29 + 1)) + 29;
 const REPETION_STRATEGY_HISTORY_LENGTH = 5;
@@ -1088,7 +1100,8 @@ function recordUserLeaveText() {
     timeTakenMs: (new Date() - startTime),
     selectionStratedy: currentPassageSelectionStrategy,
     exp: abTag(),
-    dev: abDevice()
+    dev: abDevice(),
+    pflag: currentPassageFlag
   }
   if (window.location.hostname !== 'localhost' && window.location.hostname !== '') {
     navigator.sendBeacon('https://7awaj14h9h.execute-api.eu-west-2.amazonaws.com/default/record-user-leave-text', JSON.stringify(data));
@@ -1132,7 +1145,8 @@ async function persistTypingState() {
     timeTakenMs: timeTakenMs,
     selectionStratedy: currentPassageSelectionStrategy,
     exp: abTag(),
-    dev: abDevice()
+    dev: abDevice(),
+    pflag: currentPassageFlag
   }
   if (window.location.hostname !== 'localhost' && window.location.hostname !== '') {
     const to_save = JSON.stringify(data);
@@ -1430,14 +1444,32 @@ function getPassage() {
     }
   }
   if (session_rep_count == REPETION_STRATEGY_HISTORY_LENGTH && stats_rep_shown == false || (showStatsEvery5thRepetition && session_rep_count % REPETION_STRATEGY_HISTORY_LENGTH == 0 && session_rep_count != 0) && !skippedStatsRep) {
-    stats_rep_shown = true;
-    currentSelectionStrategyMode = choseNextSelectionMode();
-    selectionModeHistory.push(currentSelectionStrategyMode);
-    return {
-      passage: suggestErrorRepetitionStrategy(strategyModeLookup[currentSelectionStrategyMode]),
-      source: "stats_rep"
-    };
+    // Experiment stats-card: treatment shows the same stats text in a card above a normal
+    // passage (see showPassageExtras) instead of making it the passage to type.
+    const statsCard = abVariant("stats-card") === "treatment";
+    if (!statsCard || statsCardShownAtRep !== session_rep_count) {
+      stats_rep_shown = true;
+      currentSelectionStrategyMode = choseNextSelectionMode();
+      selectionModeHistory.push(currentSelectionStrategyMode);
+      const statsText = suggestErrorRepetitionStrategy(strategyModeLookup[currentSelectionStrategyMode]);
+      if (!statsCard) {
+        return { passage: statsText, source: "stats_rep" };
+      }
+      statsCardShownAtRep = session_rep_count;
+      statsCardText = statsText;
+    }
   }
+
+  // Experiment continue-article: after a completed wikipedia/sherlock rep, serve the next
+  // paragraph of the same text (prefetched by showPassageExtras), up to 8 in a row.
+  if (articleContinueAllowed && articleContinuation && articleContinuation.from === targetText
+    && articleContinueChain < ARTICLE_CONTINUE_MAX && !recentPassages.includes(articleContinuation.passage.passage)) {
+    articleContinueChain++;
+    const continued = articleContinuation.passage;
+    articleContinuation = null;
+    return continued;
+  }
+  articleContinueChain = 0;
 
   let nextPassage = upcomingPassages.shift();
   // Fall back in the case where upcomingPassagest is empty. Need to work out why.
@@ -1527,6 +1559,13 @@ passageWorker.onmessage = function (e) {
 
     if (!e.data) {
       console.error("e.data is null");
+      return;
+    }
+    // Experiment continue-article: keep the next paragraph only if its passage is still on screen.
+    if (e.data.type == 'continuation') {
+      if (e.data.from === targetText && e.data.passage) {
+        articleContinuation = { from: e.data.from, passage: e.data.passage };
+      }
       return;
     }
     if (e.data.type == 'get-next-passages') {
@@ -1637,6 +1676,7 @@ window.onload = function () {
   toHighlight = highlightIndecies;
   renderText();
   colorText("");
+  showPassageExtras(p);
   setupTopErrorsBox();
 
   runHistory = JSON.parse(localStorage.getItem('runHistory')) || [];
@@ -2261,6 +2301,52 @@ function showRepToast(text) {
   repToastTimeoutId = setTimeout(() => { toast.style.opacity = '0'; }, 4000);
 }
 
+// Experiments continue-article and stats-card: after a passage is put on screen, show the
+// note / card above it, set the pflag upload field, and prefetch the next paragraph.
+function passageExtraElement(id, cssText) {
+  let el = document.getElementById(id);
+  if (!el) {
+    const display = document.getElementById('textDisplay');
+    if (!display || !display.parentNode) return null;
+    el = document.createElement('div');
+    el.id = id;
+    el.style.cssText = cssText;
+    display.parentNode.insertBefore(el, display);
+  }
+  return el;
+}
+
+function showPassageExtras(p) {
+  const isContinuation = !!(p && p.continuation);
+  const showCard = abVariant("stats-card") === "treatment" && statsCardText && statsCardShownAtRep === session_rep_count;
+  currentPassageFlag = [isContinuation ? "cont" : "", showCard ? "statscard" : ""].filter(Boolean).join(",");
+
+  const card = passageExtraElement('stats_card', 'display:none; color:var(--text-secondary); font-size:1rem; line-height:1.5; border:1px solid var(--border-color); border-radius:8px; padding:0.75rem 1rem; margin-bottom:1.5rem;');
+  if (card) {
+    card.textContent = showCard ? statsCardText : "";
+    card.style.display = showCard ? 'block' : 'none';
+  }
+  const note = passageExtraElement('article_note', 'display:none; color:var(--text-muted); font-size:0.95rem; margin-bottom:1rem;');
+  if (note) {
+    note.textContent = isContinuation ? "Continued: the next paragraph of the text you just typed" : "";
+    note.style.display = isContinuation ? 'block' : 'none';
+  }
+
+  articleContinuation = null;
+  if (abVariant("continue-article") === "treatment" && p && (p.source === 'wikipedia' || p.source === 'sherlock')) {
+    passageWorker.postMessage({
+      type: 'get-continuation',
+      passage: p.passage,
+      source: p.source,
+      recentPassages,
+      selectionStratedy: p.selectionStratedy ?? null,
+      errorLog,
+      seenLog,
+      highlight_error_pct: 0.1
+    });
+  }
+}
+
 // After a completed rep, say how it compared to the user's own history. Was experiment
 // rep-feedback; shipped to everyone on the owner's decision, 2026-12-13.
 function repFeedbackText(wpm, accuracy, previousRuns) {
@@ -2474,6 +2560,7 @@ function moveCursor() {
         
         // Use requestAnimationFrame to ensure smooth transition
         requestAnimationFrame(() => {
+          if (!autoCursorBar) return; // rep ended (resetSession removed the bar) before this frame
           autoCursorBar.style.left = left + 'px';
           autoCursorBar.style.top = top + 'px';
         });
@@ -2598,6 +2685,7 @@ function resetSession() {
     updateHistoryDisplay();
   }
 
+  articleContinueAllowed = lastRepCompleted; // Experiment continue-article: only after a completed rep
   lastRepCompleted = false;
 
   // Stop auto cursor if running
@@ -2619,7 +2707,9 @@ function resetSession() {
     safeSetItem('recentPassages', JSON.stringify(recentPassages));
   }
 
-  const { passage, source, highlightIndecies, selectionStratedy: currentPassageSelectionStratedy } = getPassage();
+  const nextP = getPassage();
+  articleContinueAllowed = false;
+  const { passage, source, highlightIndecies, selectionStratedy: currentPassageSelectionStratedy } = nextP;
   let wpm_for_typing;
   if (SELECTION_STRATEGIES_WITH_CURSOR.includes(currentPassageSelectionStratedy?.split("->")[0])) {
     const adjust = parseFloat(currentPassageSelectionStratedy?.split("->")[1]) || 1;
@@ -2638,6 +2728,7 @@ function resetSession() {
   toHighlight = highlightIndecies;
   renderText();
   colorText("");
+  showPassageExtras(nextP);
   inputArea.value = "";
   progressBar.style.width = "0%";
   

@@ -1080,6 +1080,24 @@ const sourceChange = (source) => {
   return;
 }
 
+// Experiment continue-article: the line after `passage` in its source text (wikipedia lines
+// are consecutive paragraphs of an article, sherlock lines consecutive sentences of the book).
+const continuationIndex = {};
+const getContinuation = (passage, source, recentPassages) => {
+  const lines = source_passages[source];
+  if (!lines || lines.length == 0 || typeof passage !== 'string') return null;
+  if (!continuationIndex[source]) {
+    const index = new Map();
+    lines.forEach((line, i) => { if (!index.has(line)) index.set(line, i); });
+    continuationIndex[source] = index;
+  }
+  const i = continuationIndex[source].get(passage);
+  if (i === undefined) return null;
+  const next = lines[i + 1];
+  if (!next || next.trim().length < 20 || (recentPassages || []).includes(next)) return null;
+  return next;
+};
+
 let TOP_QUALITY_WORDS = null;
 const fetch_top_quality_words = async () => {
   const response = await fetch(source_paths["words"]);
@@ -1337,6 +1355,25 @@ self.onmessage = async function (e) {
     }
     if (e.data.type === 'sourceChange') {
       sourceChange(e.data.source);
+      return;
+    }
+    if (e.data.type === 'get-continuation') {
+      // Experiment continue-article.
+      const next = getContinuation(e.data.passage, e.data.source, e.data.recentPassages);
+      if (!next) return;
+      let highlightIndecies = [];
+      try {
+        if (is_initialised.value && BETTER_ERROR_MODEL && HAS_SUCCEEDED_ONCE) {
+          highlightIndecies = await compute_error_highlight_indecies(next, e.data.highlight_error_pct, e.data.errorLog["char"], e.data.seenLog["char"]);
+        }
+      } catch (err) {
+        highlightIndecies = [];
+      }
+      self.postMessage({
+        type: 'continuation',
+        from: e.data.passage,
+        passage: { passage: next, source: e.data.source, selectionStratedy: e.data.selectionStratedy, highlightIndecies, continuation: 1 }
+      });
       return;
     }
     if (!is_initialised.value) {
