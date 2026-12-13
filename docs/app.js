@@ -266,15 +266,13 @@ function fnv1a32(str) {
 // Registry of LIVE experiments. Assignment is a deterministic hash of
 // (experiment name, userId), so it is stable across visits and independent
 // between experiments. Every uploaded record carries the user's assignments in
-// the `exp` field (e.g. "rep-goal:treatment,rep-feedback:control") so the
+// the `exp` field (e.g. "return-streak:treatment,other:control") so the
 // analysis only counts users who actually ran this code.
-// Force a variant for manual QA with ?exp=rep-goal:treatment (tagged qa:1 and
+// Force a variant for manual QA with ?exp=return-streak:treatment (tagged qa:1 and
 // excluded from analysis).
 // ---------------------------------------------------------------------------
 const EXPERIMENTS = {
   // name: { variants: [...], weights: [...] }  (weights sum to 1)
-  "rep-goal": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
-  "rep-feedback": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "return-streak": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
 };
 
@@ -2238,30 +2236,10 @@ function updateLiveMetrics() {
   liveMetricsWpm.style.display = 'block';
   liveMetricsAccuracy.textContent = `Accuracy: ${accuracy}%`;
   liveMetricsAccuracy.style.display = 'block';
-  if (abVariant("rep-goal") === "treatment") {
-    // Experiment rep-goal: show the rep count against a goal that ratchets up once reached.
-    const goal = repGoalFor(session_rep_count);
-    liveMetricsReps.textContent = `Reps: ${session_rep_count}/${goal}`;
-    liveMetricsReps.title = `Session goal: ${goal} reps`;
-    liveMetricsReps.style.display = 'block';
-  }
-  else if (session_rep_count > 0) {
+  if (session_rep_count > 0) {
     liveMetricsReps.textContent = `Reps: ${session_rep_count}`;
     liveMetricsReps.style.display = 'block';
   }
-}
-
-const REP_GOALS = [10, 20, 30, 50, 75, 100];
-function repGoalFor(reps) {
-  for (const goal of REP_GOALS) {
-    if (reps < goal) return goal;
-  }
-  return (Math.floor(reps / 50) + 1) * 50;
-}
-
-function repGoalJustReached() {
-  if (abVariant("rep-goal") !== "treatment") return false;
-  return REP_GOALS.includes(session_rep_count) || (session_rep_count > 100 && session_rep_count % 50 == 0);
 }
 
 // Small transient message above the metrics row. Absolutely positioned so it never shifts the layout.
@@ -2283,7 +2261,8 @@ function showRepToast(text) {
   repToastTimeoutId = setTimeout(() => { toast.style.opacity = '0'; }, 4000);
 }
 
-// Experiment rep-feedback: after a completed rep, say how it compared to the user's own history.
+// After a completed rep, say how it compared to the user's own history. Was experiment
+// rep-feedback; shipped to everyone on the owner's decision, 2026-12-13.
 function repFeedbackText(wpm, accuracy, previousRuns) {
   if (previousRuns.length < 3) return null;
   const recent = previousRuns.slice(0, 10);
@@ -2607,10 +2586,7 @@ function resetSession() {
       const estimatedWpm = getEstimatedWpm(ewm_wpm, speedLog['char']);
 
       if (lastRepCompleted) {
-        if (repGoalJustReached()) {
-          showRepToast(`Goal reached: ${session_rep_count} reps! Next goal: ${repGoalFor(session_rep_count)}`);
-        }
-        else if (abVariant("rep-feedback") === "treatment" && currentPassageSource != "stats_rep") {
+        if (currentPassageSource != "stats_rep") {
           const feedback = repFeedbackText(wpm, accuracy, runHistory);
           if (feedback) showRepToast(feedback);
         }
