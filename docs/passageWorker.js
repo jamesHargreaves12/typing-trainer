@@ -773,7 +773,9 @@ function getErrorScoreAndMostLikelyErrorChars(passage, seenLog, errorLog, defaul
   let bigramWeight = Object.keys(seenLog['bigram']).length ** 2 / (75 * 75);
   let trigramWeight = Object.keys(seenLog['trigram']).length ** 2 / (75 * 75 * 75);
   let quadgramWeight = Object.keys(seenLog['quadgram']).length ** 2 / (75 * 75 * 75 * 75);
-  let totalWeight = charWeight + bigramWeight + trigramWeight + quadgramWeight;
+  // A user with no typing history has totalWeight 0. Dividing by it made every score NaN,
+  // which silently disabled both the passage ranking and the default error highlighting.
+  let totalWeight = (charWeight + bigramWeight + trigramWeight + quadgramWeight) || 1;
   charWeight /= totalWeight;
   bigramWeight /= totalWeight;
   trigramWeight /= totalWeight;
@@ -1113,11 +1115,13 @@ const cachedGetWords = async (letter) => {
 
 const create_passage_from_words = async (len_passage, letter, count_passages) => {
   const top_quality_words = await cachedGetWords(letter);
-  let agg = "";
   // Sample without replacement
   // Make a shallow copy so we don't mutate the original list
   const passages = [];
   for (let i = 0; i < count_passages; i++) {
+    // agg must start empty for every passage; declared outside the loop it made all
+    // count_passages passages identical.
+    let agg = "";
     let remaining_words = [...top_quality_words];
     while (agg.length < len_passage && remaining_words.length > 0) {
       // Recalculate total_weight for remaining words
@@ -1159,14 +1163,16 @@ const orderPassages = async (passages, selectionStratedy, user_intro_acc, user_i
   const { errorScores, passageToHighlightIndecies } = getErrorScores(passages, seenLog, errorLog, defaultQuadgramErrorModel, errorCount, highlight_error_pct);
 
   const desire_for_passages = passages.map((passage, index) => getDesireForPassage(passage, quadgramFrequency, errorScores[index], lgbm_scores[index]));
-  const result = passages.map((passage) => (
+  const result = passages.map((passage, index) => (
     {
       passage,
       source: currentSource,
       selectionStratedy: selectionStratedy,
       highlightIndecies: passageToHighlightIndecies[passage],
-      desireForPassage: desire_for_passages[passage]
-    })).sort((a, b) => - a.desireForPassage + b.desireForPassage);
+      // Was desire_for_passages[passage] (an array indexed by a string): always undefined,
+      // so the sort below never reordered anything.
+      desireForPassage: Number.isFinite(desire_for_passages[index]) ? desire_for_passages[index] : -Infinity
+    })).sort((a, b) => (b.desireForPassage > a.desireForPassage) - (b.desireForPassage < a.desireForPassage));
   return result;
 }
 
