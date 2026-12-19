@@ -933,6 +933,18 @@ let speedLog = {
   'trigram': {},
   'quadgram': {}
 }
+// Declared up front: it used to be an implicit global created only in window.onload, so a
+// failure earlier in init left it undefined ("previousTypingData is not defined" at rep end).
+let previousTypingData = [];
+// Corrupt localStorage (e.g. a write cut off by a full quota) must not abort init.
+function safeParseItem(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch (e) {
+    console.warn("Discarding unreadable localStorage item", key);
+    return null;
+  }
+}
 let charErrorCount = 0;
 let charTotalCount = 0;
 let prevInputText = "";
@@ -967,7 +979,7 @@ let darkMode = localStorage.getItem('darkMode') !== 'false';
 let settingsOpen = false;
 let soundOnError = false;
 const errorSound = document.getElementById('errorSound');
-let recentPassages = JSON.parse(localStorage.getItem('recentPassages')) || [];
+let recentPassages = safeParseItem('recentPassages') || [];
 const MAX_RECENT_PASSAGES = 70;
 let currentPassageSource = localStorage.getItem('passageSource') || 'wikipedia';
 let currentPassageSelectionStrategy = localStorage.getItem('selectionStratedy') || null;
@@ -1620,13 +1632,13 @@ window.onload = function () {
     document.getElementById('progress-container').style.opacity = '0';
   }
 
-  errorLog = JSON.parse(localStorage.getItem('errorLog')) || {
+  errorLog = safeParseItem('errorLog') || {
     'char': {},
     'bigram': {},
     'trigram': {},
     'quadgram': {}
   };
-  interestingErrorLog = JSON.parse(localStorage.getItem('interestingErrorLog')) || {
+  interestingErrorLog = safeParseItem('interestingErrorLog') || {
     'char': {},
     'bigram': {},
     'trigram': {},
@@ -1634,19 +1646,19 @@ window.onload = function () {
   };
   errorCount = Object.values(errorLog['char']).reduce((acc, curr) => acc + curr, 0);
 
-  seenLog = JSON.parse(localStorage.getItem('seenLog')) || {
+  seenLog = safeParseItem('seenLog') || {
     'char': {},
     'bigram': {},
     'trigram': {},
     'quadgram': {}
   };
-  speedLog = JSON.parse(localStorage.getItem('speedLog')) || {
+  speedLog = safeParseItem('speedLog') || {
     'char': {},
     'bigram': {},
     'trigram': {},
     'quadgram': {}
   };
-  previousTypingData = JSON.parse(localStorage.getItem('previousTypingData')) || [];
+  previousTypingData = safeParseItem('previousTypingData') || [];
 
   if (localStorage.getItem('upcomingPassages') != null) {
     finishedDefaultPassages = true;
@@ -1655,7 +1667,7 @@ window.onload = function () {
   user_intro_acc = localStorage.getItem('user_intro_acc') ? parseFloat(localStorage.getItem('user_intro_acc')) : user_intro_acc;
   user_intro_wpm = localStorage.getItem('user_intro_wpm') ? parseFloat(localStorage.getItem('user_intro_wpm')) : user_intro_wpm;
 
-  upcomingPassages = JSON.parse(localStorage.getItem('upcomingPassages')) || DEFAULT_PASSAGES;
+  upcomingPassages = safeParseItem('upcomingPassages') || DEFAULT_PASSAGES;
   // backwards compatibility
   if (upcomingPassages.length > 0 && typeof upcomingPassages[0] === 'string') {
     upcomingPassages = upcomingPassages.map(passage => ({ passage, source: 'unknown' }));
@@ -1679,7 +1691,7 @@ window.onload = function () {
   showPassageExtras(p);
   setupTopErrorsBox();
 
-  runHistory = JSON.parse(localStorage.getItem('runHistory')) || [];
+  runHistory = safeParseItem('runHistory') || [];
   updateHistoryDisplay();
 
   setTimeout(() => {
