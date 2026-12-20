@@ -266,16 +266,16 @@ function fnv1a32(str) {
 // Registry of LIVE experiments. Assignment is a deterministic hash of
 // (experiment name, userId), so it is stable across visits and independent
 // between experiments. Every uploaded record carries the user's assignments in
-// the `exp` field (e.g. "return-streak:treatment,other:control") so the
+// the `exp` field (e.g. "stats-card:treatment,other:control") so the
 // analysis only counts users who actually ran this code.
-// Force a variant for manual QA with ?exp=return-streak:treatment (tagged qa:1 and
+// Force a variant for manual QA with ?exp=stats-card:treatment (tagged qa:1 and
 // excluded from analysis).
 // ---------------------------------------------------------------------------
 const EXPERIMENTS = {
   // name: { variants: [...], weights: [...] }  (weights sum to 1)
-  "return-streak": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "continue-article": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "stats-card": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
+  "rep-toast-first-day": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
 };
 
 const AB_FORCED = (() => {
@@ -1040,63 +1040,6 @@ function updateSocialProof() {
   }
 }
 
-// Experiment return-streak: welcome-back line built only from this browser's own run history.
-function localDayKey(date) {
-  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
-}
-
-function returnStreakText(history, now) {
-  const repsByDay = {};
-  for (const run of history) {
-    const t = new Date(run.startTime);
-    if (isNaN(t)) continue;
-    const k = localDayKey(t);
-    repsByDay[k] = (repsByDay[k] || 0) + 1;
-  }
-  const dayBefore = (d) => { const x = new Date(d); x.setDate(x.getDate() - 1); return x; };
-  const today = new Date(now);
-  const yesterday = dayBefore(today);
-  const todayReps = repsByDay[localDayKey(today)] || 0;
-  const yesterdayReps = repsByDay[localDayKey(yesterday)] || 0;
-  // Consecutive practice days ending at `from`.
-  const streakFrom = (from) => {
-    let n = 0;
-    for (let d = new Date(from); repsByDay[localDayKey(d)]; d = dayBefore(d)) n++;
-    return n;
-  };
-  const num = (n) => `<span class="social-proof-number">${n}</span>`;
-  const reps = (n) => `${num(n)} rep${n == 1 ? "" : "s"}`;
-  if (todayReps > 0) {
-    const streak = streakFrom(today);
-    const lead = streak >= 2 ? `Day ${num(streak)} in a row. ` : "";
-    return `${lead}You've done ${reps(todayReps)} today: just <span class="cta-text">start typing</span> to add another...`;
-  }
-  if (yesterdayReps > 0) {
-    const streak = streakFrom(yesterday);
-    const lead = streak >= 2 ? `You've practised ${num(streak)} days in a row. ` : "";
-    return `Welcome back! ${lead}Yesterday you did ${reps(yesterdayReps)}: just <span class="cta-text">start typing</span> to make it ${num(streak + 1)} days in a row...`;
-  }
-  // Last practised 2+ days ago (runHistory is newest first).
-  const last = new Date(history[0] && history[0].startTime);
-  if (isNaN(last)) return null;
-  const lastReps = repsByDay[localDayKey(last)] || 0;
-  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const daysAgo = Math.round((midnight(today) - midnight(last)) / 86400000);
-  if (daysAgo < 2 || lastReps == 0) return null;
-  return `Welcome back! Last time (${daysAgo} days ago) you did ${reps(lastReps)}: just <span class="cta-text">start typing</span> to start a new streak...`;
-}
-
-function showReturnStreak() {
-  const el = document.getElementById('socialProof');
-  if (!el) return false;
-  let text = null;
-  try { text = returnStreakText(runHistory, new Date()); } catch (e) { text = null; }
-  if (!text) return false;
-  el.innerHTML = text;
-  el.style.display = 'block';
-  return true;
-}
-
 let leaveBeaconSent = false;
 function recordUserLeaveText() {
   // beforeunload rarely fires on mobile browsers, so pagehide also calls this; send once.
@@ -1824,8 +1767,6 @@ window.onload = function () {
   // Update social proof on page load
   if (runHistory.length == 0) {
     updateSocialProof();
-  } else if (abVariant("return-streak") === "treatment" && showReturnStreak()) {
-    // Experiment return-streak: returning users see their day streak / last session on arrival.
   } else {
     document.getElementById('socialProof').style.display = 'none';
   }
@@ -2379,6 +2320,15 @@ function repFeedbackText(wpm, accuracy, previousRuns) {
   return null;
 }
 
+// Experiment rep-toast-first-day: true if this browser's oldest saved run started before
+// local midnight today (runHistory is newest first and is never trimmed).
+function practisedBeforeToday(history) {
+  const oldest = history.length ? new Date(history[history.length - 1].startTime) : null;
+  if (!oldest || isNaN(oldest)) return false;
+  const now = new Date();
+  return oldest < new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
 // localStorage writes must never throw: a QuotaExceededError used to abort the
 // completion handler and leave heavy users stuck on a finished passage.
 function safeSetItem(key, value) {
@@ -2687,7 +2637,8 @@ function resetSession() {
       if (lastRepCompleted) {
         if (currentPassageSource != "stats_rep") {
           const feedback = repFeedbackText(wpm, accuracy, runHistory);
-          if (feedback) showRepToast(feedback);
+          // Experiment rep-toast-first-day: treatment shows the toast only on the user's first practice day.
+          if (feedback && !(abVariant("rep-toast-first-day") === "treatment" && practisedBeforeToday(runHistory))) showRepToast(feedback);
         }
       }
 
