@@ -326,6 +326,28 @@ function abTag() {
   return parts.join(",");
 }
 
+// How this user first reached the site: "ad" if they have ever landed from a paid click
+// (Google Ads auto-tagging adds gclid/gbraid/wbraid; utm_medium=cpc/ppc/paid also counts),
+// otherwise "organic". Remembered in this browser so later direct visits keep the label.
+// Sent as the flat `acq` field so results can be split by ad and organic users.
+const ACQ_IS_AD_LANDING = (() => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const medium = (params.get('utm_medium') || '').toLowerCase();
+    return params.has('gclid') || params.has('gbraid') || params.has('wbraid') || ['cpc', 'ppc', 'paid', 'paidsearch'].includes(medium);
+  } catch (e) {
+    return false;
+  }
+})();
+function abAcq() {
+  try {
+    if (ACQ_IS_AD_LANDING && localStorage.getItem('acq') !== 'ad') safeSetItem('acq', 'ad');
+    return localStorage.getItem('acq') === 'ad' ? 'ad' : 'organic';
+  } catch (e) {
+    return ACQ_IS_AD_LANDING ? 'ad' : 'unknown';
+  }
+}
+
 // Coarse device class, to learn how much traffic is touch-only.
 function abDevice() {
   try {
@@ -1056,6 +1078,7 @@ function recordUserLeaveText() {
     selectionStratedy: currentPassageSelectionStrategy,
     exp: abTag(),
     dev: abDevice(),
+    acq: abAcq(),
     pflag: currentPassageFlag
   }
   if (window.location.hostname !== 'localhost' && window.location.hostname !== '') {
@@ -1101,6 +1124,7 @@ async function persistTypingState() {
     selectionStratedy: currentPassageSelectionStrategy,
     exp: abTag(),
     dev: abDevice(),
+    acq: abAcq(),
     pflag: currentPassageFlag
   }
   if (window.location.hostname !== 'localhost' && window.location.hostname !== '') {
