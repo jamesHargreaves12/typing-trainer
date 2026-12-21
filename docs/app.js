@@ -1436,12 +1436,25 @@ function getPassage() {
       }
       statsCardShownAtRep = session_rep_count;
       statsCardText = statsText;
+      // The card announces a new practice mode. In control the typed stats rep gives the
+      // worker time to deliver that mode's passages; here nothing does, so ask for them now
+      // and end any article-continuation chain, which would otherwise keep serving the old
+      // text for up to 8 more reps (found 2026-12-21: targeted reps were 12% of reps with
+      // both treatments on, against 28-35% in the other three combinations).
+      articleContinuation = null;
+      articleContinueChain = 0;
+      try {
+        strategyModeLookup[currentSelectionStrategyMode].sendGetNextPassagesMessage();
+      } catch (e) {
+        console.error("stats-card: failed to request passages for the new mode", e);
+      }
     }
   }
 
   // Experiment continue-article: after a completed wikipedia/sherlock rep, serve the next
   // paragraph of the same text (prefetched by showPassageExtras), up to 8 in a row.
   if (articleContinueAllowed && articleContinuation && articleContinuation.from === targetText
+    && isDefaultPracticeMode()
     && articleContinueChain < ARTICLE_CONTINUE_MAX && !recentPassages.includes(articleContinuation.passage.passage)) {
     articleContinueChain++;
     const continued = articleContinuation.passage;
@@ -2293,6 +2306,15 @@ function passageExtraElement(id, cssText) {
   return el;
 }
 
+// Article continuation only belongs to ordinary reading practice. In a targeted mode (words,
+// letters, error groups) the next passage must come from that mode's own queue.
+function isDefaultPracticeMode() {
+  return String(currentSelectionStrategyMode || "default").startsWith("default");
+}
+function isDefaultPassage(p) {
+  return !p.selectionStratedy || String(p.selectionStratedy).startsWith("default");
+}
+
 function showPassageExtras(p) {
   const isContinuation = !!(p && p.continuation);
   const showCard = abVariant("stats-card") === "treatment" && statsCardText && statsCardShownAtRep === session_rep_count;
@@ -2310,7 +2332,8 @@ function showPassageExtras(p) {
   }
 
   articleContinuation = null;
-  if (abVariant("continue-article") === "treatment" && p && (p.source === 'wikipedia' || p.source === 'sherlock')) {
+  if (abVariant("continue-article") === "treatment" && p && (p.source === 'wikipedia' || p.source === 'sherlock')
+    && !showCard && isDefaultPracticeMode() && isDefaultPassage(p)) {
     passageWorker.postMessage({
       type: 'get-continuation',
       passage: p.passage,
