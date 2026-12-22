@@ -1107,6 +1107,14 @@ function trackRepetitionCompletion() {
     'event_category': 'repetition',
     'event_label': 'Rep ' + completedTasks
   });
+
+  const practiceDay = new Date().toISOString().slice(0, 10);
+  const lastPracticeDay = localStorage.getItem('last_completed_practice_day');
+  if (!lastPracticeDay || practiceDay > lastPracticeDay) {
+    if (safeSetItem('last_completed_practice_day', practiceDay) && lastPracticeDay) {
+      gtag('event', 'returning_practice_day');
+    }
+  }
 }
 
 function generateUserId() {
