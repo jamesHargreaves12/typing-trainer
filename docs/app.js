@@ -276,6 +276,7 @@ const EXPERIMENTS = {
   "continue-article": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "stats-card": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "rep-toast-first-day": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
+  "intro-purpose": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
 };
 
 const AB_FORCED = (() => {
@@ -905,6 +906,11 @@ let upcomingDefaultPassages = ([
   DEFAULT_PASSAGES[0].passage, ...safePassageVariants()
 ]).map(passage => ({ passage, source: 'default' }));
 let upcomingPassages = upcomingDefaultPassages;
+// Experiment intro-purpose: warm-up progress note during a new user's intro reps.
+const INTRO_REPS = upcomingDefaultPassages.length;
+let introCompleted = 0;
+let introMissedKeys = {};
+let introDoneNoteShown = false;
 let currentPassageErrors = [];
 let currentPassageErrorActualChar = [];
 let currentPassageLetterTimesSec = [];
@@ -2190,6 +2196,14 @@ function handleInput(e) {
       errorChars: currentPassageErrorActualChar,
     });
     saveErrorData();
+    // Experiment intro-purpose: tally the keys missed in completed intro reps.
+    if (!finishedDefaultPassages && abVariant("intro-purpose") === "treatment") {
+      introCompleted++;
+      currentPassageErrors.forEach(i => {
+        const ch = (targetText[i] || "").toLowerCase();
+        if (ch.trim()) introMissedKeys[ch] = (introMissedKeys[ch] || 0) + 1;
+      });
+    }
 
 
     settingTargetTextRef.value = true;
@@ -2315,10 +2329,41 @@ function isDefaultPassage(p) {
   return !p.selectionStratedy || String(p.selectionStratedy).startsWith("default");
 }
 
+// Experiment intro-purpose: the note for the passage on screen, or null. Numbers are the
+// user's own measured values from this session's intro reps.
+function introPurposeText(p) {
+  if (abVariant("intro-purpose") !== "treatment" || !p) return null;
+  const missed = Object.entries(introMissedKeys).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]);
+  const runs = runHistory.slice(0, Math.min(introCompleted, 3));
+  if (!finishedDefaultPassages && p.source === 'default') {
+    const i = Math.max(1, Math.min(INTRO_REPS, INTRO_REPS - upcomingDefaultPassages.length));
+    if (introCompleted === 0 || !runs.length) {
+      return `Warm-up ${i} of ${INTRO_REPS}: Typo Dojo measures your speed and the keys you miss, then builds your practice from them.`;
+    }
+    const last = runs[0];
+    return `Warm-up ${i} of ${INTRO_REPS}. Last one: ${Math.round(last.wpm)} WPM, ${Math.round(last.accuracy)}% accuracy.`
+      + (missed.length ? ` Keys missed so far: ${missed.join(", ")}` : "");
+  }
+  if (finishedDefaultPassages && introCompleted > 0 && !introDoneNoteShown && runs.length) {
+    introDoneNoteShown = true;
+    const wpm = Math.round(runs.reduce((s, r) => s + r.wpm, 0) / runs.length);
+    const acc = Math.round(runs.reduce((s, r) => s + r.accuracy, 0) / runs.length);
+    return `Warm-up done: ${wpm} WPM, ${acc}% accuracy. From here, passages are picked using the keys you miss`
+      + (missed.length ? `: ${missed.join(", ")}.` : ".");
+  }
+  return null;
+}
+
 function showPassageExtras(p) {
   const isContinuation = !!(p && p.continuation);
   const showCard = abVariant("stats-card") === "treatment" && statsCardText && statsCardShownAtRep === session_rep_count;
-  currentPassageFlag = [isContinuation ? "cont" : "", showCard ? "statscard" : ""].filter(Boolean).join(",");
+  const introText = introPurposeText(p);
+  currentPassageFlag = [isContinuation ? "cont" : "", showCard ? "statscard" : "", introText ? "intro" : ""].filter(Boolean).join(",");
+  const introNote = passageExtraElement('intro_note', 'display:none; color:var(--text-secondary); font-size:1rem; margin-bottom:1rem;');
+  if (introNote) {
+    introNote.textContent = introText || "";
+    introNote.style.display = introText ? 'block' : 'none';
+  }
 
   const card = passageExtraElement('stats_card', 'display:none; color:var(--text-secondary); font-size:1rem; line-height:1.5; border:1px solid var(--border-color); border-radius:8px; padding:0.75rem 1rem; margin-bottom:1.5rem;');
   if (card) {
