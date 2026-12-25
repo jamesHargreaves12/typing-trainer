@@ -180,6 +180,12 @@ body {
 
 .text-display .letter.error {
   color: var(--error-color);
+  /* Not colour alone: a wavy underline marks wrong letters for colour-blind users (2026-12-24).
+     text-decoration does not change layout, and wavy is distinct from the cursor's solid border. */
+  text-decoration: underline wavy var(--error-color);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
 }
 
 .text-display .space.error {
