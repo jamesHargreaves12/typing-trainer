@@ -275,7 +275,6 @@ const EXPERIMENTS = {
   // name: { variants: [...], weights: [...] }  (weights sum to 1)
   "continue-article": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "stats-card": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
-  "rep-toast-first-day": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "intro-purpose": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
 };
 
@@ -2420,15 +2419,6 @@ function repFeedbackText(wpm, accuracy, previousRuns) {
   return null;
 }
 
-// Experiment rep-toast-first-day: true if this browser's oldest saved run started before
-// local midnight today (runHistory is newest first and is never trimmed).
-function practisedBeforeToday(history) {
-  const oldest = history.length ? new Date(history[history.length - 1].startTime) : null;
-  if (!oldest || isNaN(oldest)) return false;
-  const now = new Date();
-  return oldest < new Date(now.getFullYear(), now.getMonth(), now.getDate());
-}
-
 // localStorage writes must never throw: a QuotaExceededError used to abort the
 // completion handler and leave heavy users stuck on a finished passage.
 function safeSetItem(key, value) {
@@ -2737,8 +2727,7 @@ function resetSession() {
       if (lastRepCompleted) {
         if (currentPassageSource != "stats_rep") {
           const feedback = repFeedbackText(wpm, accuracy, runHistory);
-          // Experiment rep-toast-first-day: treatment shows the toast only on the user's first practice day.
-          if (feedback && !(abVariant("rep-toast-first-day") === "treatment" && practisedBeforeToday(runHistory))) showRepToast(feedback);
+          if (feedback) showRepToast(feedback);
         }
       }
 
