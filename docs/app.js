@@ -1479,13 +1479,12 @@ function getPassage() {
   let nextPassage = upcomingPassages.shift();
   // Fall back in the case where upcomingPassagest is empty. Need to work out why.
   if (!nextPassage) {
-    nextPassage = FALLBACK_PASSAGES[Math.floor(Math.random() * FALLBACK_PASSAGES.length)];
+    return fallbackPassage();
   }
   while (recentPassages.includes(nextPassage.passage)) {
     nextPassage = upcomingPassages.shift();
     if (!nextPassage) {
-      nextPassage = FALLBACK_PASSAGES[Math.floor(Math.random() * FALLBACK_PASSAGES.length)];
-      return nextPassage;
+      return fallbackPassage();
     }
     if (upcomingPassages.length == 0) {
       return nextPassage;
@@ -1493,6 +1492,15 @@ function getPassage() {
   }
   console.log("get passage", "---", nextPassage.passage, "---", targetText);
   return nextPassage;
+}
+
+// A fallback passage (used while the worker has delivered nothing): one not typed recently,
+// else the least recently typed one. Picking at random used to repeat the passage just typed
+// (found 2026-12-30: the smoke test hit it on unmodified code within 8-12 reps).
+function fallbackPassage() {
+  const fresh = FALLBACK_PASSAGES.filter(q => !recentPassages.includes(q.passage));
+  if (fresh.length) return fresh[Math.floor(Math.random() * fresh.length)];
+  return FALLBACK_PASSAGES.reduce((a, b) => (recentPassages.indexOf(b.passage) > recentPassages.indexOf(a.passage) ? b : a));
 }
 
 function setUpcomingPassages() {
@@ -2551,7 +2559,9 @@ function stopAutoCursor() {
 let autoCursorBar = document.querySelector('[data-auto-cursor="true"]');
 
 function moveCursor() {
-  if (pausedCursor) {
+  // !autoCursorBar: the rep ended and resetSession removed the bar while a move was pending
+  // (smoke test 2026-12-30: "Cannot read properties of null (reading 'style')").
+  if (pausedCursor || !autoCursorBar) {
     return;
   }
   const letterTimes = currentPassageTimePerLetter;
