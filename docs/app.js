@@ -276,6 +276,7 @@ const EXPERIMENTS = {
   "continue-article": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "stats-card": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "intro-purpose": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
+  "text-level": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
 };
 
 const AB_FORCED = (() => {
@@ -924,6 +925,12 @@ let statsCardText = null;
 let statsCardShownAtRep = -1;
 // Flat upload field marking passages shown by these experiments ("cont", "statscard").
 let currentPassageFlag = "";
+// Experiment text-level: "Text: Standard / Simple" control (Simple = lower case, no
+// punctuation, topped up to at least the original length). The passage on screen may be
+// the simplified text; selection, recent-passage and continuation logic use the original.
+let textLevel = localStorage.getItem('textLevel') === 'simple' ? 'simple' : 'standard';
+let currentPassageRaw = null;      // passage object as selected, before any transform
+let currentPassageOriginal = null; // its untransformed text (null = same as targetText)
 let user_intro_acc = Math.random() * (0.1 - 0.05) + 0.05;
 let user_intro_wpm = Math.floor(Math.random() * (70 - 29 + 1)) + 29;
 const REPETION_STRATEGY_HISTORY_LENGTH = 5;
@@ -1084,7 +1091,8 @@ function recordUserLeaveText() {
     exp: abTag(),
     dev: abDevice(),
     acq: abAcq(),
-    pflag: currentPassageFlag
+    pflag: currentPassageFlag,
+    opts: abOpts()
   }
   if (window.location.hostname !== 'localhost' && window.location.hostname !== '') {
     navigator.sendBeacon('https://7awaj14h9h.execute-api.eu-west-2.amazonaws.com/default/record-user-leave-text', JSON.stringify(data));
@@ -1138,7 +1146,8 @@ async function persistTypingState() {
     exp: abTag(),
     dev: abDevice(),
     acq: abAcq(),
-    pflag: currentPassageFlag
+    pflag: currentPassageFlag,
+    opts: abOpts()
   }
   if (window.location.hostname !== 'localhost' && window.location.hostname !== '') {
     const to_save = JSON.stringify(data);
@@ -1466,7 +1475,7 @@ function getPassage() {
 
   // Experiment continue-article: after a completed wikipedia/sherlock rep, serve the next
   // paragraph of the same text (prefetched by showPassageExtras), up to 8 in a row.
-  if (articleContinueAllowed && articleContinuation && articleContinuation.from === targetText
+  if (articleContinueAllowed && articleContinuation && articleContinuation.from === (currentPassageOriginal ?? targetText)
     && isDefaultPracticeMode()
     && articleContinueChain < ARTICLE_CONTINUE_MAX && !recentPassages.includes(articleContinuation.passage.passage)) {
     articleContinueChain++;
@@ -1576,7 +1585,7 @@ passageWorker.onmessage = function (e) {
     }
     // Experiment continue-article: keep the next paragraph only if its passage is still on screen.
     if (e.data.type == 'continuation') {
-      if (e.data.from === targetText && e.data.passage) {
+      if (e.data.from === (currentPassageOriginal ?? targetText) && e.data.passage) {
         articleContinuation = { from: e.data.from, passage: e.data.passage };
       }
       return;
@@ -1673,7 +1682,7 @@ window.onload = function () {
   if (upcomingPassages.length > 0 && typeof upcomingPassages[0] === 'string') {
     upcomingPassages = upcomingPassages.map(passage => ({ passage, source: 'unknown' }));
   }
-  const p = getPassage();
+  const p = applyTextLevel(getPassage());
   const { passage, source, highlightIndecies, selectionStratedy: currentPassageSelectionStratedy } = p;
   ewm_wpm = runHistory[0]?.ewm_wpm;
   if (SELECTION_STRATEGIES_WITH_CURSOR.includes(currentPassageSelectionStratedy?.split("->")[0])) {
@@ -2373,7 +2382,9 @@ function showPassageExtras(p) {
   const isContinuation = !!(p && p.continuation);
   const showCard = abVariant("stats-card") === "treatment" && statsCardText && statsCardShownAtRep === session_rep_count;
   const introText = introPurposeText(p);
-  currentPassageFlag = [isContinuation ? "cont" : "", showCard ? "statscard" : "", introText ? "intro" : ""].filter(Boolean).join(",");
+  currentPassageFlag = [isContinuation ? "cont" : "", showCard ? "statscard" : "", introText ? "intro" : "",
+    p && p.textSimple ? "simple" : ""].filter(Boolean).join(",");
+  renderTextLevelControl();
   const introNote = passageExtraElement('intro_note', 'display:none; color:var(--text-secondary); font-size:1rem; margin-bottom:1rem;');
   if (introNote) {
     introNote.textContent = introText || "";
@@ -2396,7 +2407,7 @@ function showPassageExtras(p) {
     && !showCard && isDefaultPracticeMode() && isDefaultPassage(p)) {
     passageWorker.postMessage({
       type: 'get-continuation',
-      passage: p.passage,
+      passage: p.origPassage ?? p.passage,
       source: p.source,
       recentPassages,
       selectionStratedy: p.selectionStratedy ?? null,
@@ -2405,6 +2416,144 @@ function showPassageExtras(p) {
       highlight_error_pct: 0.1
     });
   }
+}
+
+// Non-default user options in force, as a flat upload field (PLAYBOOK "User-facing options").
+function abOpts() {
+  return isTextSimple() ? "textsimple" : "";
+}
+
+// Experiment text-level: Simple text is only available to the treatment arm.
+function isTextSimple() {
+  return abVariant("text-level") === "treatment" && textLevel === "simple";
+}
+
+// Lower case, letters/digits/spaces only. Hyphens, dashes, slashes and line breaks become a
+// space (so "well-known" stays two words); other punctuation is dropped. Returns the text
+// and, for each original index, its new index (or -1 if the character was dropped).
+function simplifyText(text) {
+  let out = "";
+  const map = new Array(text.length).fill(-1);
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/[\p{L}\p{N}]/u.test(ch)) {
+      const lc = ch.toLowerCase();
+      map[i] = out.length;
+      out += lc.length === 1 ? lc : ch;
+    } else if (/[\s\-‐-―\/]/.test(ch)) {
+      if (out.length && out[out.length - 1] !== " ") {
+        map[i] = out.length;
+        out += " ";
+      }
+    }
+  }
+  while (out.endsWith(" ")) out = out.slice(0, -1);
+  return { text: out, map };
+}
+
+// The passage to put on screen for p. In Simple mode the text is simplified and, because
+// dropping punctuation shortens it, topped up with whole words from another queued passage
+// of the same source (else any queued passage) until it is at least as long as the original
+// (hard constraint: never shorten what users type). Also records the untransformed passage.
+function applyTextLevel(p) {
+  currentPassageRaw = p;
+  currentPassageOriginal = p ? p.passage : null;
+  if (!p || !p.passage || p.source === "stats_rep" || !isTextSimple()) return p;
+  try {
+    const { text, map } = simplifyText(p.passage);
+    let out = text;
+    if (out.length < p.passage.length) {
+      // Last resort (queue empty while the worker loads): the built-in fallback passages.
+      const ok = q => q && q.passage && q.passage !== p.passage;
+      const pool = (upcomingPassages || []).filter(ok);
+      const donors = pool.filter(q => q.source === p.source).reverse()
+        .concat(pool.filter(q => q.source !== p.source).reverse(), (FALLBACK_PASSAGES || []).filter(ok));
+      for (const donor of donors) {
+        const words = simplifyText(donor.passage).text.split(" ").filter(Boolean);
+        for (const w of words) {
+          if (out.length >= p.passage.length) break;
+          out += (out.length ? " " : "") + w;
+        }
+        if (out.length >= p.passage.length) break;
+      }
+    }
+    if (!out.length) return p;
+    const highlights = (p.highlightIndecies || []).map(i => map[i]).filter(i => i !== undefined && i >= 0);
+    return { ...p, passage: out, highlightIndecies: highlights, origPassage: p.passage, textSimple: true };
+  } catch (e) {
+    console.error("text-level: simplify failed", e);
+    return p;
+  }
+}
+
+// Re-show the passage on screen under the current level, only if nothing has been typed yet.
+function reapplyTextLevelToCurrentPassage() {
+  if (!currentPassageRaw || (inputArea && inputArea.value) || startTime) return false;
+  const p = applyTextLevel(currentPassageRaw);
+  targetText = p.passage;
+  toHighlight = p.highlightIndecies;
+  if (SELECTION_STRATEGIES_WITH_CURSOR.includes(currentPassageSelectionStrategy?.split("->")[0])) {
+    const adjust = parseFloat(currentPassageSelectionStrategy?.split("->")[1]) || 1;
+    currentPassageTimePerLetter = getTimePerLetter((ewm_wpm || user_intro_wpm || 40) * adjust, targetText);
+  } else {
+    currentPassageTimePerLetter = Array(targetText.length).fill(0);
+  }
+  renderText();
+  colorText("");
+  currentPassageFlag = currentPassageFlag.split(",").filter(f => f && f !== "simple")
+    .concat(p.textSimple ? ["simple"] : []).join(",");
+  return true;
+}
+
+// The visible control, next to the Skip button. Created here so index.html need not change.
+function renderTextLevelControl() {
+  if (abVariant("text-level") !== "treatment") return;
+  const skip = document.getElementById('nextPage');
+  if (!skip || !skip.parentNode) return;
+  let box = document.getElementById('text_level');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'text_level';
+    box.style.cssText = 'display:flex; align-items:center; gap:0.35rem; margin-right:0.75rem; font-size:0.9rem; color:var(--text-secondary); white-space:nowrap;';
+    box.title = 'Simple: lower case, no punctuation';
+    const label = document.createElement('span');
+    label.textContent = 'Text:';
+    box.appendChild(label);
+    [['standard', 'Standard'], ['simple', 'Simple']].forEach(([level, name]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.tabIndex = -1;
+      b.dataset.level = level;
+      b.textContent = name;
+      b.style.cssText = 'font:inherit; padding:0.15rem 0.6rem; border-radius:6px; cursor:pointer; border:1px solid var(--border-color); background:transparent; color:inherit;';
+      // Never take focus: a focused button would toggle on the next space typed.
+      b.addEventListener('mousedown', e => e.preventDefault());
+      b.addEventListener('click', () => {
+        if (textLevel !== level) {
+          textLevel = level;
+          safeSetItem('textLevel', level);
+          const now = reapplyTextLevelToCurrentPassage();
+          hint.textContent = now ? '' : '(from the next passage)';
+          renderTextLevelControl();
+        }
+        if (inputArea) inputArea.focus();
+      });
+      box.appendChild(b);
+    });
+    const hint = document.createElement('span');
+    hint.className = 'text-level-hint';
+    hint.style.cssText = 'font-size:0.8rem; color:var(--text-muted);';
+    box.appendChild(hint);
+    skip.parentNode.insertBefore(box, skip);
+  } else if (currentPassageRaw && !startTime) {
+    const hint = box.querySelector('.text-level-hint');
+    if (hint) hint.textContent = '';
+  }
+  box.querySelectorAll('button').forEach(b => {
+    const on = b.dataset.level === textLevel;
+    b.style.fontWeight = on ? '600' : 'normal';
+    b.style.borderColor = on ? 'var(--text-secondary)' : 'var(--border-color)';
+  });
 }
 
 // After a completed rep, say how it compared to the user's own history. Was experiment
@@ -2764,12 +2913,12 @@ function resetSession() {
   currentPassageErrorActualChar = [];
   // Add current passage to recent list
   if (targetText) {
-    recentPassages.unshift(targetText);
+    recentPassages.unshift(currentPassageOriginal ?? targetText);
     recentPassages = recentPassages.slice(0, MAX_RECENT_PASSAGES);
     safeSetItem('recentPassages', JSON.stringify(recentPassages));
   }
 
-  const nextP = getPassage();
+  const nextP = applyTextLevel(getPassage());
   articleContinueAllowed = false;
   const { passage, source, highlightIndecies, selectionStratedy: currentPassageSelectionStratedy } = nextP;
   let wpm_for_typing;
