@@ -273,7 +273,6 @@ function fnv1a32(str) {
 // ---------------------------------------------------------------------------
 const EXPERIMENTS = {
   // name: { variants: [...], weights: [...] }  (weights sum to 1)
-  "continue-article": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "stats-card": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "intro-purpose": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
   "text-level": { variants: ["control", "treatment"], weights: [0.5, 0.5] },
@@ -915,7 +914,7 @@ let currentPassageErrors = [];
 let currentPassageErrorActualChar = [];
 let currentPassageLetterTimesSec = [];
 let skippedStatsRep = false;
-// Experiment continue-article: prefetched next paragraph of the passage on screen.
+// Continue the article (shipped 2027-01-02): prefetched next paragraph of the passage on screen.
 let articleContinuation = null; // { from, passage }
 let articleContinueAllowed = false; // true only while choosing the passage after a completed rep
 let articleContinueChain = 0;
@@ -1473,7 +1472,7 @@ function getPassage() {
     }
   }
 
-  // Experiment continue-article: after a completed wikipedia/sherlock rep, serve the next
+  // Continue the article: after a completed wikipedia/sherlock rep, serve the next
   // paragraph of the same text (prefetched by showPassageExtras), up to 8 in a row.
   if (articleContinueAllowed && articleContinuation && articleContinuation.from === (currentPassageOriginal ?? targetText)
     && isDefaultPracticeMode()
@@ -1583,7 +1582,7 @@ passageWorker.onmessage = function (e) {
       console.error("e.data is null");
       return;
     }
-    // Experiment continue-article: keep the next paragraph only if its passage is still on screen.
+    // Continue the article: keep the next paragraph only if its passage is still on screen.
     if (e.data.type == 'continuation') {
       if (e.data.from === (currentPassageOriginal ?? targetText) && e.data.passage) {
         articleContinuation = { from: e.data.from, passage: e.data.passage };
@@ -2329,7 +2328,7 @@ function showRepToast(text) {
   repToastTimeoutId = setTimeout(() => { toast.style.opacity = '0'; }, 4000);
 }
 
-// Experiments continue-article and stats-card: after a passage is put on screen, show the
+// Continue the article, and experiment stats-card: after a passage is put on screen, show the
 // note / card above it, set the pflag upload field, and prefetch the next paragraph.
 function passageExtraElement(id, cssText) {
   let el = document.getElementById(id);
@@ -2403,7 +2402,7 @@ function showPassageExtras(p) {
   }
 
   articleContinuation = null;
-  if (abVariant("continue-article") === "treatment" && p && (p.source === 'wikipedia' || p.source === 'sherlock')
+  if (p && (p.source === 'wikipedia' || p.source === 'sherlock')
     && !showCard && isDefaultPracticeMode() && isDefaultPassage(p)) {
     passageWorker.postMessage({
       type: 'get-continuation',
@@ -2896,7 +2895,7 @@ function resetSession() {
     updateHistoryDisplay();
   }
 
-  articleContinueAllowed = lastRepCompleted; // Experiment continue-article: only after a completed rep
+  articleContinueAllowed = lastRepCompleted; // continue the article only after a completed rep
   lastRepCompleted = false;
 
   // Stop auto cursor if running

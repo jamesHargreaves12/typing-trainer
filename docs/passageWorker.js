@@ -1082,7 +1082,7 @@ const sourceChange = (source) => {
   return;
 }
 
-// Experiment continue-article: the line after `passage` in its source text (wikipedia lines
+// Continue the article: the line after `passage` in its source text (wikipedia lines
 // are consecutive paragraphs of an article, sherlock lines consecutive sentences of the book).
 const continuationIndex = {};
 const getContinuation = (passage, source, recentPassages) => {
@@ -1364,7 +1364,7 @@ self.onmessage = async function (e) {
       return;
     }
     if (e.data.type === 'get-continuation') {
-      // Experiment continue-article.
+      // Continue the article.
       const next = getContinuation(e.data.passage, e.data.source, e.data.recentPassages);
       if (!next) return;
       let highlightIndecies = [];
